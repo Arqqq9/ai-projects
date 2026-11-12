@@ -1,4 +1,6 @@
 pub mod book;
+pub mod bookmakers;
+pub mod chexx;
 pub mod config;
 pub mod engine;
 pub mod execution;
@@ -7,3 +9,4 @@ pub mod pari;
 pub mod poly;
 pub mod signing;
 pub mod strategy;
+pub mod transport;

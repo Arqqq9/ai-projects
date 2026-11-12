@@ -1,6 +1,7 @@
 use anyhow::{Result, ensure};
 use clap::{Parser, Subcommand};
 use cs2_arb::{
+    bookmakers, chexx,
     config::{self, Config, Trade},
     engine::{self, Mode},
     pari::ProxyPool,
@@ -19,6 +20,18 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Command {
+    /// Read-only multi-bookmaker collection; no trading API is invoked.
+    Collect {
+        #[arg(long)]
+        config: PathBuf,
+        #[arg(long)]
+        duration_secs: Option<u64>,
+    },
+    #[command(name = "check", alias = "chexx")]
+    Check {
+        #[command(subcommand)]
+        command: CheckCommand,
+    },
     Run {
         #[arg(
             long,
@@ -54,6 +67,55 @@ enum Command {
         control_dir: PathBuf,
     },
 }
+#[derive(Subcommand)]
+enum CheckCommand {
+    /// List CS2 events from the public snapshot (no login).
+    List {
+        #[arg(long)]
+        live_only: bool,
+        #[arg(long, default_value_t = 1)]
+        map: u32,
+    },
+    /// Stream a selected event; emits the latest state once a second.
+    Watch {
+        #[arg(long)]
+        event_id: u64,
+        #[arg(long, default_value_t = 1)]
+        map: u32,
+        #[arg(long, num_args = 2, required = true)]
+        teams: Vec<String>,
+        #[arg(long)]
+        market_id: Option<u64>,
+        /// Set only after confirming this market and outcome mapping in the UI.
+        #[arg(long)]
+        mapping_verified: bool,
+        #[arg(long,default_value="ws",value_parser=["ws","http"])]
+        mode: String,
+        #[arg(long)]
+        output: Option<PathBuf>,
+        #[arg(long)]
+        duration_secs: Option<u64>,
+    },
+}
+fn shutdown_token() -> CancellationToken {
+    let stop = CancellationToken::new();
+    let signals = stop.clone();
+    tokio::spawn(async move {
+        #[cfg(unix)]
+        {
+            let mut term =
+                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+                    .expect("SIGTERM registration failed");
+            tokio::select! {_=tokio::signal::ctrl_c()=>{},_=term.recv()=>{}}
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = tokio::signal::ctrl_c().await;
+        }
+        signals.cancel();
+    });
+    stop
+}
 #[tokio::main]
 async fn main() -> Result<()> {
     // Loads local secrets only at runtime; no credential files are committed.
@@ -67,6 +129,92 @@ async fn main() -> Result<()> {
         .json()
         .init();
     match Cli::parse().command {
+        Command::Collect {
+            config,
+            duration_secs,
+        } => {
+            bookmakers::collect(
+                bookmakers::Settings::load(&config)?,
+                duration_secs.map(std::time::Duration::from_secs),
+                shutdown_token(),
+            )
+            .await?
+        }
+        Command::Check { command } => match command {
+            CheckCommand::List { live_only, map } => {
+                ensure!(
+                    map <= 3,
+                    "--map must be 0..3 for the default market mapping"
+                );
+                let c = chexx::Settings {
+                    map_number: map,
+                    ..Default::default()
+                };
+                let http = cs2_arb::http::client(c.timeout_ms, None)?;
+                for event in chexx::fetch(&http, &c, None).await? {
+                    if live_only && (event.status != 1 || event.state != 1) {
+                        continue;
+                    }
+                    let mut available_maps = event
+                        .markets
+                        .iter()
+                        .filter(|m| m.status == 1 && m.state == 1 && m.outcomes.len() == 2)
+                        .filter_map(|m| {
+                            if m.specifiers.is_empty() && m.id == 186 {
+                                Some(0u32)
+                            } else if let Some(n) = m.specifiers.strip_prefix("mapnr=") {
+                                n.parse::<u32>()
+                                    .ok()
+                                    .filter(|n| *n <= 3 && m.id == 310857 + *n as u64)
+                            } else {
+                                None
+                            }
+                        })
+                        .collect::<Vec<_>>();
+                    available_maps.sort_unstable();
+                    available_maps.dedup();
+                    let mut c = c.clone();
+                    c.event_id = event.id;
+                    let mut state = chexx::State::new(c);
+                    state.replace(vec![event]);
+                    let mut value = serde_json::to_value(state.snapshot())?;
+                    value["available_maps"] = serde_json::to_value(available_maps)?;
+                    println!("{}", serde_json::to_string(&value)?);
+                }
+            }
+            CheckCommand::Watch {
+                event_id,
+                map,
+                teams,
+                market_id,
+                mapping_verified,
+                mode,
+                output,
+                duration_secs,
+            } => {
+                let cfg = chexx::Settings {
+                    event_id,
+                    map_number: map,
+                    market_id,
+                    mapping_verified,
+                    mode: if mode == "ws" {
+                        chexx::Mode::Ws
+                    } else {
+                        chexx::Mode::Http
+                    },
+                    ..Default::default()
+                };
+                let teams: [String; 2] = teams.try_into().expect("clap requires two teams");
+                bookmakers::watch_check(
+                    cfg,
+                    teams,
+                    output,
+                    duration_secs.map(std::time::Duration::from_secs),
+                    shutdown_token(),
+                )
+                .await?;
+            }
+        },
         Command::Validate { config } => {
             let c = Config::load(&config)?;
             println!(
@@ -107,22 +255,7 @@ async fn main() -> Result<()> {
                 live,
                 watch_only: watch,
             };
-            let stop = CancellationToken::new();
-            let signals = stop.clone();
-            tokio::spawn(async move {
-                #[cfg(unix)]
-                {
-                    let mut term =
-                        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-                            .expect("SIGTERM registration failed");
-                    tokio::select! {_=tokio::signal::ctrl_c()=>{},_=term.recv()=>{}}
-                }
-                #[cfg(not(unix))]
-                {
-                    let _ = tokio::signal::ctrl_c().await;
-                }
-                signals.cancel();
-            });
+            let stop = shutdown_token();
             let mut pools = HashMap::new();
             let mut jobs = tokio::task::JoinSet::new();
             let mut prepared = Vec::new();

@@ -33,3 +33,43 @@ This synthetic strategy/sizing loop excludes network, exchange, disk, feed
 parsing and signing. It is not an end-to-end speed comparison with Python and is
 not a throughput guarantee. Real exchange/account compatibility and end-to-end
 latency remain unmeasured; the live flag was not exercised against an exchange.
+
+## Check/Chexx parser and multi-bookmaker collector
+
+Added a native, bounds-checked FlatBuffer snapshot reader and Socket.IO/Engine.IO
+client. The checked-in 581-byte binary fixture is synthetic; no downloaded site
+JavaScript, account tokens or customer betting messages are included.
+
+- Full suite after this addition: 75 tests (43 existing, 21 Chexx parsing/state,
+  8 aggregation/mapping, 3 new transport/rate-limit/multi-source tests).
+- The multi-source integration test runs PARI and Chexx together against local
+  read-only feeds and verifies a two-group consensus, nominal one-second output
+  and final invalidation. No trading endpoints are present in these mocks.
+- Snapshot loading races are covered: streamed price changes and ping/pong are
+  processed while the HTTP snapshot is blocked; the newest quote survives loading.
+- 429 `Retry-After`, scoped/global bet stops, reordered markets, unavailable
+  outcomes, reversed team order and malformed/truncated FlatBuffers are covered.
+- Native Rust guest-source smoke test: a public CS2 event was collected for
+  20 seconds; 21 frames were written, 18 with candidate odds. Inter-frame gaps
+  were 999–1005 ms (median 1000 ms), including initial/final lifecycle frames.
+- A second 45-second native smoke test completed successfully with 46 frames,
+  42 containing candidate odds and the expected periodic resnapshot. The selected
+  price did not change during these short samples, so these tests establish
+  connectivity and publishing cadence, not a guaranteed rate of new bookmaker
+  prices or any lead over Polymarket.
+- A preceding guest WebSocket diagnostic observed actual CS2 odds-change events;
+  market names from the separate metadata API returned HTTP 403 (1010). The parser
+  does not bypass that response: market/outcome mapping stays unverified by
+  default and cannot vote in consensus until explicitly confirmed by an operator.
+
+HTTP test: 10 successful full desktop-snapshot requests, approximately 8 MB each,
+with observed response times 0.33–1.86 seconds. No published maximum request rate
+was established. The recommended mode uses push updates and a one-second local
+publication timer, rather than claiming a guaranteed 1 Hz full-HTTP refresh.
+`collect` remains read-only; `run` continues to use the original PARI strategy.
+
+Final release/desktop smoke check: 22 frames in 20 seconds, 18 with
+candidate odds; regular candidate-frame gaps 999–1001 ms (median
+1000 ms). The final disconnected frame is an additional lifecycle
+notification and is not paced by the publishing timer. No new selected price
+was observed during this short check.
