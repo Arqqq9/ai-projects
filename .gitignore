@@ -218,3 +218,15 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Rust trading engine artifacts and account-local files
+**/target/
+**/__pycache__/
+**/.env
+**/.env.*
+!**/.env.example
+**/data/
+**/pari_proxies.txt
+**/live_session.json
+**/tokens.json
+.DS_Store
