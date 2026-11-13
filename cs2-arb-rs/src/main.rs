@@ -5,6 +5,7 @@ use cs2_arb::{
     config::{self, Config, Trade},
     engine::{self, Mode},
     pari::ProxyPool,
+    winline,
 };
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 use tokio_util::sync::CancellationToken;
@@ -20,6 +21,11 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Command {
+    /// Inspect the public Winline guest snapshot, with sport and market labels.
+    Winline {
+        #[arg(long, default_value_t = 10)]
+        duration_secs: u64,
+    },
     /// Read-only multi-bookmaker collection; no trading API is invoked.
     Collect {
         #[arg(long)]
@@ -129,6 +135,18 @@ async fn main() -> Result<()> {
         .json()
         .init();
     match Cli::parse().command {
+        Command::Winline { duration_secs } => {
+            ensure!(
+                (1..=30).contains(&duration_secs),
+                "discovery duration must be 1..30 seconds"
+            );
+            let s = winline::discover(
+                std::time::Duration::from_secs(duration_secs),
+                shutdown_token(),
+            )
+            .await?;
+            println!("{}", serde_json::to_string(&s)?);
+        }
         Command::Collect {
             config,
             duration_secs,

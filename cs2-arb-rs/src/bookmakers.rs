@@ -1,7 +1,7 @@
 //! Read-only, multi-bookmaker collection. There is no execution path in this module.
 //! Each adapter keeps its own identifiers, timestamps and health. Fair prices from
 //! a shared upstream count as one source group, not independent confirmation.
-use crate::{chexx, config::Config, http::now_ms, pari, strategy::fair};
+use crate::{chexx, config::Config, fonbet, http::now_ms, pari, strategy::fair, winline};
 use anyhow::{Context, Result, bail, ensure};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -45,6 +45,8 @@ pub struct Quote {
 pub enum Kind {
     Pari,
     Chexx,
+    Winline,
+    Fonbet,
 }
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -55,6 +57,8 @@ pub struct SourceConfig {
     pub team_labels: Option<[String; 2]>,
     pub config: Option<PathBuf>,
     pub chexx: Option<chexx::Settings>,
+    pub winline: Option<winline::Settings>,
+    pub fonbet: Option<fonbet::Settings>,
 }
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -132,7 +136,40 @@ impl Settings {
                     "invalid source team_labels"
                 );
             }
+            if !matches!(source.kind, Kind::Fonbet) {
+                ensure!(source.fonbet.is_none(), "unexpected Fonbet settings");
+            }
+            if !matches!(source.kind, Kind::Winline) {
+                ensure!(source.winline.is_none(), "unexpected Winline settings");
+            }
             match source.kind {
+                Kind::Fonbet => {
+                    ensure!(
+                        source.config.is_none() && source.chexx.is_none(),
+                        "Fonbet uses [sources.fonbet]"
+                    );
+                    let cfg = source.fonbet.as_ref().context("missing Fonbet settings")?;
+                    cfg.validate()?;
+                    ensure!(
+                        cfg.map_number == self.map_number,
+                        "Fonbet map differs from common map"
+                    );
+                }
+                Kind::Winline => {
+                    ensure!(
+                        source.config.is_none() && source.chexx.is_none(),
+                        "Winline uses [sources.winline]"
+                    );
+                    let cfg = source
+                        .winline
+                        .as_ref()
+                        .context("missing Winline settings")?;
+                    cfg.validate()?;
+                    ensure!(
+                        cfg.map_number == self.map_number,
+                        "Winline map differs from common map"
+                    );
+                }
                 Kind::Pari => {
                     ensure!(
                         source.chexx.is_none(),
@@ -342,6 +379,36 @@ impl BookmakerSource for CheckSource {
         result
     }
 }
+struct WinlineSource {
+    id: String,
+    group: String,
+    cfg: winline::Settings,
+}
+#[async_trait]
+impl BookmakerSource for WinlineSource {
+    async fn run(
+        self: Box<Self>,
+        updates: mpsc::Sender<Quote>,
+        stop: CancellationToken,
+    ) -> Result<()> {
+        winline::run(self.cfg, self.id, self.group, updates, stop).await
+    }
+}
+struct FonbetSource {
+    id: String,
+    group: String,
+    cfg: fonbet::Settings,
+}
+#[async_trait]
+impl BookmakerSource for FonbetSource {
+    async fn run(
+        self: Box<Self>,
+        updates: mpsc::Sender<Quote>,
+        stop: CancellationToken,
+    ) -> Result<()> {
+        fonbet::run(self.cfg, self.id, self.group, updates, stop).await
+    }
+}
 async fn writer(path: Option<PathBuf>, mut frames: mpsc::Receiver<Frame>) -> Result<()> {
     let mut out: Box<dyn tokio::io::AsyncWrite + Unpin + Send> = if let Some(path) = path {
         if let Some(p) = path.parent() {
@@ -380,8 +447,20 @@ pub async fn collect(
         let group = source.group.clone().unwrap_or_else(|| match source.kind {
             Kind::Pari => "fonbet-line".into(),
             Kind::Chexx => "chexx".into(),
+            Kind::Winline => "winline".into(),
+            Kind::Fonbet => "fonbet-line".into(),
         });
         let adapter: Box<dyn BookmakerSource> = match source.kind {
+            Kind::Fonbet => Box::new(FonbetSource {
+                id: source.id.clone(),
+                group: group.clone(),
+                cfg: source.fonbet.clone().context("Fonbet settings missing")?,
+            }),
+            Kind::Winline => Box::new(WinlineSource {
+                id: source.id.clone(),
+                group: group.clone(),
+                cfg: source.winline.clone().context("Winline settings missing")?,
+            }),
             Kind::Pari => Box::new(PariSource {
                 id: source.id.clone(),
                 group: group.clone(),
@@ -473,6 +552,8 @@ pub async fn watch_check(
             team_labels: None,
             config: None,
             chexx: Some(cfg),
+            winline: None,
+            fonbet: None,
         }],
         ..Default::default()
     };

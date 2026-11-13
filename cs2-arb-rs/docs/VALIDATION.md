@@ -73,3 +73,27 @@ candidate odds; regular candidate-frame gaps 999–1001 ms (median
 1000 ms). The final disconnected frame is an additional lifecycle
 notification and is not paced by the publishing timer. No new selected price
 was observed during this short check.
+
+
+## Winline and Fonbet (2026-11-13)
+
+Full suite: 84 tests passed. `cargo fmt --check`, strict Clippy for all targets
+and the locked release build passed.
+
+- Native Winline guest WebSocket smoke test completed initialization: 113 sports,
+  853 market entries, 95 live events and 1,751 live lines in a 10-second sample.
+  This proves transport and binary decoding, not the semantic mapping of a
+  particular CS2 map market.
+- Fonbet international (`fonbet.com`, scope 3100) full event request returned a
+  real live two-way quote. A native read-only collector smoke test wrote 14
+  lifecycle/publishing frames over 12 seconds and received 12 successful event
+  snapshots, including odds 1.90 / 1.80. Requests sometimes took longer than one
+  second; no guaranteed 1 Hz rate of newly fetched prices is claimed.
+- 9 new tests cover actual public feed fixtures, wrong-map selection, blocked and
+  partial-blocked events, missing prices, incomplete snapshots, malformed frames,
+  guest WS initialization/disconnection, explicit region parameters and HTTP
+  failure invalidation. These fixtures contain public sports data only.
+- BetBoom HTML returned a Qrator challenge. No usable quote channel or parser
+  was established, and no challenge was bypassed. BetsCSGO remains unidentified
+  with certainty and has no adapter.
+- No orders were sent. Neither new source is wired into the trading engine.

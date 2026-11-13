@@ -152,6 +152,8 @@ async fn pari_and_check_collect_together_at_one_hz_without_trading() {
             group: None,
             team_labels: None,
             config: None,
+            winline: None,
+            fonbet: None,
             chexx: Some(Settings {
                 event_id: 123,
                 base_url: format!("http://{address}"),
@@ -169,6 +171,8 @@ async fn pari_and_check_collect_together_at_one_hz_without_trading() {
         team_labels: None,
         config: Some(pari_path),
         chexx: None,
+        winline: None,
+        fonbet: None,
     });
     bookmakers::collect(
         c,

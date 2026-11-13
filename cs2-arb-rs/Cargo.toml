@@ -14,6 +14,7 @@ alloy-signer-local = "1"
 base64 = "0.22"
 clap = { version = "4", features = ["derive"] }
 futures-util = "0.3"
+flate2 = "1"
 hex = "0.4"
 fs2 = "0.4"
 dotenvy = "0.15"

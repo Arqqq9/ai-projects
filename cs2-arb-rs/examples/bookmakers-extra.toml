@@ -1,0 +1,30 @@
+# Illustrative identifiers: replace them with the SAME match and map in each book.
+match_id = "alpha-beta"
+teams = ["Alpha", "Beta"]
+map_number = 1
+publish_ms = 1000
+max_age_ms = 15000
+min_groups = 2
+output = "../data/bookmakers-extra.jsonl"
+
+[[sources]]
+id = "winline"
+kind = "winline"
+[sources.winline]
+event_id = 12345678
+map_number = 1
+market_id = 1234
+parameter = "1"
+mapping_verified = false
+
+[[sources]]
+id = "fonbet-international"
+kind = "fonbet"
+group = "fonbet-line"
+[sources.fonbet]
+event_id = 12345678
+map_number = 1
+scope_market = 3100
+poll_ms = 1000
+# Defaults are from fonbet.com, NOT a verified Russian fon.bet connection.
+# hosts = ["https://line01.fm41d5-resources.com", "https://line11.fm41d5-resources.com"]
