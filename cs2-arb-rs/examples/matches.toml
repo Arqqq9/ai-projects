@@ -1,2 +1,0 @@
-# Paths are relative to this file. Each config must have a unique match.id.
-configs = ["match.toml"]
