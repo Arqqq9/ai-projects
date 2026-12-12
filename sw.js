@@ -1,4 +1,4 @@
-const key='vietnam-'+self.registration.scope+'-1'
+const key='vietnam-'+self.registration.scope+'-2'
 self.oninstall=e=>e.waitUntil(caches.open(key).then(c=>c.addAll(['./','index.html','bay.svg','style.css','main.js','manifest.webmanifest','icon.png'])).then(()=>self.skipWaiting()))
 self.onactivate=e=>e.waitUntil(self.clients.claim())
 self.onfetch=e=>{
